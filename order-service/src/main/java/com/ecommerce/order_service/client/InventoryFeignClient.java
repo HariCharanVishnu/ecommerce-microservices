@@ -7,7 +7,10 @@ import com.ecommerce.order_service.client.dto.ReserveStockRequest;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.*;
 
-@FeignClient(name = "inventory-service")
+@FeignClient(
+        name = "inventory-service",
+        url = "${services.inventory-service.url:}"
+)
 public interface InventoryFeignClient {
 
     @PostMapping("/api/inventory/{productId}/reserve")

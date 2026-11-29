@@ -1,8 +1,8 @@
+
 package com.ecommerce.order_service.service;
 
 import com.ecommerce.order_service.client.InventoryFeignClient;
 import com.ecommerce.order_service.client.ProductFeignClient;
-
 import com.ecommerce.order_service.client.dto.ProductResponse;
 import com.ecommerce.order_service.client.dto.ReserveStockRequest;
 import com.ecommerce.order_service.client.dto.ReleaseStockRequest;
@@ -10,11 +10,14 @@ import com.ecommerce.order_service.client.dto.ReleaseStockRequest;
 import com.ecommerce.order_service.dto.CreateOrderRequest;
 import com.ecommerce.order_service.dto.OrderItemRequest;
 import com.ecommerce.order_service.dto.OrderResponse;
-
 import com.ecommerce.order_service.dto.OrderStatusResponse;
+
 import com.ecommerce.order_service.entity.Order;
 import com.ecommerce.order_service.entity.OrderItem;
 import com.ecommerce.order_service.entity.OrderStatus;
+
+import com.ecommerce.order_service.exception.BusinessException;
+import com.ecommerce.order_service.exception.ResourceNotFoundException;
 
 import com.ecommerce.order_service.repository.OrderRepository;
 
@@ -23,15 +26,13 @@ import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -42,7 +43,8 @@ public class OrderService {
     private final ProductFeignClient productFeignClient;
     private final InventoryFeignClient inventoryFeignClient;
 
-    @Transactional(readOnly = true)
+    // Create Order
+    @Transactional
     public OrderResponse createOrder(CreateOrderRequest request) {
 
         // 1. Create the order
@@ -61,8 +63,7 @@ public class OrderService {
                     .getProductById(itemRequest.productId());
 
             if (!product.active()) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
+                throw new BusinessException(
                         "Product is inactive: " + product.id()
                 );
             }
@@ -145,26 +146,25 @@ public class OrderService {
             savedOrder.setStatus(OrderStatus.FAILED);
             orderRepository.save(savedOrder);
 
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Unable to reserve inventory. Order marked as FAILED.",
-                    exception
+            throw new BusinessException(
+                    "Unable to reserve inventory. Order marked as FAILED."
             );
         }
     }
 
+    // Get Order By ID
     @Transactional(readOnly = true)
     public OrderResponse getOrderById(Long orderId) {
 
         Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "Order not found with ID: " + orderId
                 ));
 
         return OrderResponse.fromEntity(order);
     }
 
+    // Get Customer Order History
     @Transactional(readOnly = true)
     public List<OrderResponse> getOrdersByCustomerId(Long customerId) {
 
@@ -176,12 +176,12 @@ public class OrderService {
                 .toList();
     }
 
+    // Get Order Status
     @Transactional(readOnly = true)
     public OrderStatusResponse getOrderStatus(Long orderId) {
 
         Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "Order not found with ID: " + orderId
                 ));
 
@@ -192,12 +192,12 @@ public class OrderService {
         );
     }
 
+    // Cancel Order
     @Transactional
     public OrderResponse cancelOrder(Long orderId) {
 
         Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "Order not found with ID: " + orderId
                 ));
 
@@ -210,8 +210,7 @@ public class OrderService {
         if (order.getStatus() == OrderStatus.CONFIRMED
                 || order.getStatus() == OrderStatus.FAILED) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
+            throw new BusinessException(
                     "Order cannot be cancelled in status: "
                             + order.getStatus()
             );
@@ -238,10 +237,9 @@ public class OrderService {
                             exception
                     );
 
-                    throw new ResponseStatusException(
-                            HttpStatus.BAD_GATEWAY,
-                            "Inventory release failed. Order cancellation could not complete.",
-                            exception
+                    throw new BusinessException(
+                            "Inventory release failed. "
+                                    + "Order cancellation could not complete."
                     );
                 }
             }
@@ -254,5 +252,4 @@ public class OrderService {
 
         return OrderResponse.fromEntity(cancelledOrder);
     }
-
 }
