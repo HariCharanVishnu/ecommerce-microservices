@@ -214,4 +214,19 @@ public class OrderController {
                 orderService.cancelOrder(orderId)
         );
     }
+
+    @PostMapping("/{orderId}/confirm")
+    @Operation(summary = "Confirm order after successful payment")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Order confirmed successfully"),
+            @ApiResponse(responseCode = "404", description = "Order not found"),
+            @ApiResponse(responseCode = "409", description = "Order cannot be confirmed")
+    })
+    public ResponseEntity<OrderResponse> confirmOrder(
+            @PathVariable Long orderId) {
+
+        return ResponseEntity.ok(
+                orderService.confirmOrder(orderId)
+        );
+    }
 }

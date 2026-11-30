@@ -33,6 +33,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import com.ecommerce.order_service.client.dto.ConfirmStockRequest;
 
 @Service
 @RequiredArgsConstructor
@@ -251,5 +252,64 @@ public class OrderService {
         Order cancelledOrder = orderRepository.save(order);
 
         return OrderResponse.fromEntity(cancelledOrder);
+    }
+
+    // Confirm Order after successful payment
+    @Transactional
+    public OrderResponse confirmOrder(Long orderId) {
+
+        // 1. Find the order
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Order not found with ID: " + orderId
+                ));
+
+        // 2. Handle repeated confirmation (idempotency)
+        if (order.getStatus() == OrderStatus.CONFIRMED) {
+            return OrderResponse.fromEntity(order);
+        }
+
+        // 3. Validate order status
+        if (order.getStatus() != OrderStatus.INVENTORY_RESERVED
+                && order.getStatus() != OrderStatus.PAYMENT_PENDING) {
+
+            throw new BusinessException(
+                    "Order cannot be confirmed in status: "
+                            + order.getStatus()
+            );
+        }
+
+        // 4. Confirm reserved inventory
+        try {
+
+            for (OrderItem item : order.getItems()) {
+
+                inventoryFeignClient.confirmStock(
+                        item.getProductId(),
+                        new ConfirmStockRequest(order.getId())
+                );
+            }
+
+        } catch (FeignException exception) {
+
+            log.error(
+                    "Inventory confirmation failed for order {}",
+                    orderId,
+                    exception
+            );
+
+            throw new BusinessException(
+                    "Inventory confirmation failed for order: " + orderId
+            );
+        }
+
+        // 5. Update order status
+        order.setStatus(OrderStatus.CONFIRMED);
+
+        Order confirmedOrder = orderRepository.save(order);
+
+        log.info("Order {} successfully confirmed", orderId);
+
+        return OrderResponse.fromEntity(confirmedOrder);
     }
 }
