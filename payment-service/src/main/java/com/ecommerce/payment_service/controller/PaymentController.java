@@ -2,6 +2,7 @@
 package com.ecommerce.payment_service.controller;
 
 import com.ecommerce.payment_service.dto.request.CreatePaymentRequest;
+import com.ecommerce.payment_service.dto.request.VerifyPaymentRequest;
 import com.ecommerce.payment_service.dto.response.PaymentResponse;
 import com.ecommerce.payment_service.dto.response.PaymentStatusResponse;
 import com.ecommerce.payment_service.dto.response.PaymentSummaryResponse;
@@ -17,6 +18,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import com.ecommerce.payment_service.dto.RazorpayOrderResponse;
 
 @RestController
 @RequestMapping("/api/payments")
@@ -27,12 +29,24 @@ public class PaymentController {
 
     private final PaymentService paymentService;
 
+
     @PostMapping
     @Operation(summary = "Create a payment")
     public ResponseEntity<PaymentResponse> createPayment(
             @Valid @RequestBody CreatePaymentRequest request) {
 
         PaymentResponse response = paymentService.createPayment(request);
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/razorpay-order")
+    @Operation(summary = "Create a Razorpay payment order")
+    public ResponseEntity<RazorpayOrderResponse> createRazorpayOrder(
+            @Valid @RequestBody CreatePaymentRequest request) {
+
+        RazorpayOrderResponse response =
+                paymentService.createRazorpayOrder(request);
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -85,5 +99,26 @@ public class PaymentController {
         return ResponseEntity.ok(
                 paymentService.getPaymentStatus(paymentId)
         );
+    }
+
+    @PostMapping("/verify")
+    @Operation(summary = "Verify Razorpay payment signature")
+    public ResponseEntity<PaymentResponse> verifyRazorpayPayment(
+            @Valid @RequestBody VerifyPaymentRequest request) {
+
+        PaymentResponse response =
+                paymentService.verifyRazorpayPayment(request);
+
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/webhook/razorpay")
+    public ResponseEntity<String> handleRazorpayWebhook(
+            @RequestBody String payload,
+            @RequestHeader("X-Razorpay-Signature") String signature,
+            @RequestHeader("X-Razorpay-Event-Id") String eventId
+    ) {
+        paymentService.handleRazorpayWebhook(payload, signature, eventId);
+        return ResponseEntity.ok("Webhook received successfully");
     }
 }

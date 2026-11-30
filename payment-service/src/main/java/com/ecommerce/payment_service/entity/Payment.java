@@ -60,6 +60,9 @@ public class Payment {
     @Column(name = "gateway_transaction_id", length = 100)
     private String gatewayTransactionId;
 
+    @Column(name = "gateway_order_id", length = 100)
+    private String gatewayOrderId;
+
     @Column(name = "idempotency_key", unique = true, length = 100)
     private String idempotencyKey;
 
