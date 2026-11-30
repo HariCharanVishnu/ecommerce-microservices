@@ -96,6 +96,42 @@ services:
       - ecommerce-network
     restart: unless-stopped
 
+  payment-service:
+    build:
+      context: ./payment-service
+      dockerfile: Dockerfile
+    image: ecommerce-payment-service:1.0
+    container_name: ecommerce-payment-service
+    ports:
+      - "8085:8085"
+    environment:
+      SERVER_PORT: 8085
+
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
+      SPRING_DATASOURCE_USERNAME: ecommerce
+      SPRING_DATASOURCE_PASSWORD: ecommerce123
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://host.docker.internal:8761/eureka/
+      EUREKA_INSTANCE_HOSTNAME: localhost
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
+
+      SERVICES_ORDER_SERVICE_URL: http://order-service:8084
+
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      order-service:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
 
 volumes:
   postgres-parent:
