@@ -20,9 +20,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
-
+import lombok.extern.slf4j.Slf4j;
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class PaymentService {
 
     private final PaymentRepository paymentRepository;
@@ -105,12 +106,32 @@ public class PaymentService {
         payment = paymentRepository.saveAndFlush(payment);
 
         // 7. Simulate successful payment processing
-        payment.setStatus(PaymentStatus.SUCCESS);
         payment.setGatewayTransactionId(
                 "MOCK-" + UUID.randomUUID()
         );
 
-        // 8. Save final payment status
+        // 8. Confirm order after successful simulated payment
+        try {
+
+            orderFeignClient.confirmOrder(order.id());
+
+        } catch (FeignException exception) {
+
+            log.error(
+                    "Order confirmation failed for order {}",
+                    order.id(),
+                    exception
+            );
+
+            throw new BusinessException(
+                    "Payment processing succeeded, but order confirmation failed. "
+                            + "Order ID: " + order.id()
+            );
+        }
+
+        // 9. Mark payment as successful after order confirmation
+        payment.setStatus(PaymentStatus.SUCCESS);
+
         Payment savedPayment = paymentRepository.save(payment);
 
         return PaymentResponse.fromEntity(savedPayment);
