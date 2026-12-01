@@ -132,6 +132,47 @@ services:
 
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    container_name: ecommerce-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - ecommerce-redis-data:/data
+    command: redis-server --appendonly yes
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+
+
+  cart-service:
+    image: ecommerce-cart-service:1.0
+    container_name: ecommerce-cart-service
+    ports:
+      - "8086:8086"
+    environment:
+      SERVER_PORT: 8086
+
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://host.docker.internal:8761/eureka/
+      EUREKA_INSTANCE_HOSTNAME: localhost
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "false"
+
+      SERVICES_PRODUCT_SERVICE_URL: http://product-service:8082
+
+    depends_on:
+      redis:
+        condition: service_started
+      product-service:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
 
 volumes:
   postgres-parent:
@@ -141,6 +182,9 @@ volumes:
   postgres-data:
     external: true
     name: c2660646d16ec8184315403da586402d60ecce0e3b59fee609cbbcf036fbbc8a
+
+  ecommerce-redis-data:
+
 
 networks:
   ecommerce-network:
