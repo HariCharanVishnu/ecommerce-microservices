@@ -27,6 +27,16 @@ spring:
     baseline-on-migrate: true
     baseline-version: 1
 
+  kafka:
+    # Local IntelliJ connection to Kafka running in Docker
+    bootstrap-servers: localhost:9092
+
+    consumer:
+      group-id: inventory-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
 eureka:
   client:
     register-with-eureka: true

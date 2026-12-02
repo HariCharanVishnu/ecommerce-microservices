@@ -7,10 +7,7 @@ import com.ecommerce.order_service.client.dto.ProductResponse;
 import com.ecommerce.order_service.client.dto.ReserveStockRequest;
 import com.ecommerce.order_service.client.dto.ReleaseStockRequest;
 
-import com.ecommerce.order_service.dto.CreateOrderRequest;
-import com.ecommerce.order_service.dto.OrderItemRequest;
-import com.ecommerce.order_service.dto.OrderResponse;
-import com.ecommerce.order_service.dto.OrderStatusResponse;
+import com.ecommerce.order_service.dto.*;
 
 import com.ecommerce.order_service.entity.Order;
 import com.ecommerce.order_service.entity.OrderItem;
@@ -34,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import com.ecommerce.order_service.client.dto.ConfirmStockRequest;
+import org.springframework.context.ApplicationEventPublisher;
 
 @Service
 @RequiredArgsConstructor
@@ -43,6 +41,7 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final ProductFeignClient productFeignClient;
     private final InventoryFeignClient inventoryFeignClient;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     // Create Order
     @Transactional
@@ -246,12 +245,48 @@ public class OrderService {
             }
         }
 
+
         // Update order status
         order.setStatus(OrderStatus.CANCELLED);
 
         Order cancelledOrder = orderRepository.save(order);
 
+        // Create cancellation event
+        OrderCancelledEvent cancellationEvent = new OrderCancelledEvent();
+
+        cancellationEvent.setEventId(UUID.randomUUID().toString());
+        cancellationEvent.setEventType("ORDER_CANCELLED");
+        cancellationEvent.setOrderId(cancelledOrder.getId());
+        cancellationEvent.setOrderNumber(cancelledOrder.getOrderNumber());
+        cancellationEvent.setCustomerId(cancelledOrder.getCustomerId());
+
+        // Temporary email until User Service integration
+        cancellationEvent.setCustomerEmail(
+                "jayakumarjay200501@gmail.com"
+        );
+
+        cancellationEvent.setItems(
+                cancelledOrder.getItems().stream()
+                        .map(item ->
+                                new OrderCancelledEvent.CancelledOrderItem(
+                                        item.getProductId(),
+                                        item.getQuantity()
+                                )
+                        )
+                        .toList()
+        );
+
+        cancellationEvent.setCreatedAt(
+                java.time.LocalDateTime.now().toString()
+        );
+
+        // Publish Spring event; Kafka listener runs after commit
+        applicationEventPublisher.publishEvent(cancellationEvent);
+
+        log.info("Order {} cancelled successfully", orderId);
+
         return OrderResponse.fromEntity(cancelledOrder);
+
     }
 
     // Confirm Order after successful payment
@@ -307,6 +342,24 @@ public class OrderService {
         order.setStatus(OrderStatus.CONFIRMED);
 
         Order confirmedOrder = orderRepository.save(order);
+
+        // Create notification event
+        NotificationEvent notificationEvent = new NotificationEvent();
+
+        notificationEvent.setEventId(UUID.randomUUID().toString());
+        notificationEvent.setEventType("ORDER_CONFIRMED");
+        notificationEvent.setCustomerId(confirmedOrder.getCustomerId());
+        notificationEvent.setCustomerEmail("jayakumarjay200501@gmail.com");// User Service not ready yet
+        notificationEvent.setOrderId(confirmedOrder.getId());
+        notificationEvent.setAmount(confirmedOrder.getTotalAmount());
+        notificationEvent.setMessage(
+                "Your order " + confirmedOrder.getOrderNumber()
+                        + " has been confirmed successfully."
+        );
+
+        // Publish Spring application event.
+        // Kafka listener will execute only after transaction commits.
+        applicationEventPublisher.publishEvent(notificationEvent);
 
         log.info("Order {} successfully confirmed", orderId);
 

@@ -1,0 +1,402 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>E-Commerce Razorpay Checkout</title>
+
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 520px;
+            margin: 70px auto;
+            padding: 20px;
+            text-align: center;
+            background: #f5f7fa;
+        }
+
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 3px 15px rgba(0,0,0,0.08);
+        }
+
+        button {
+            padding: 14px 25px;
+            background: #3399cc;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        button:disabled {
+            background: #999;
+            cursor: not-allowed;
+        }
+
+        #result {
+            margin-top: 25px;
+            overflow-wrap: anywhere;
+            text-align: left;
+        }
+
+        pre {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .success {
+            color: green;
+        }
+
+        .error {
+            color: red;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h2>E-Commerce Test Checkout</h2>
+
+    <h3>Dell Inspiron</h3>
+    <p>Product ID: 2</p>
+    <p>Quantity: 1</p>
+    <h2>₹65,000</h2>
+
+    <button id="payButton" onclick="startCheckout()">
+        Pay ₹65,000
+    </button>
+
+    <div id="result"></div>
+
+</div>
+
+<script>
+    const ORDER_SERVICE = "http://localhost:8084";
+    const PAYMENT_SERVICE = "http://localhost:8085";
+
+    const CUSTOMER_ID = 1;
+    const PRODUCT_ID = 2;
+    const QUANTITY = 1;
+
+    const PAYMENT_METHOD = "CARD";
+
+    const button = document.getElementById("payButton");
+    const resultDiv = document.getElementById("result");
+
+    function showMessage(message, type = "") {
+        resultDiv.className = type;
+        resultDiv.innerHTML = message;
+    }
+
+    function showError(error) {
+        console.error(error);
+
+        const message =
+            error?.message || "An unexpected error occurred.";
+
+        showMessage(
+            `<h3>Something went wrong</h3><pre>${message}</pre>`,
+            "error"
+        );
+    }
+
+    async function apiRequest(url, options) {
+
+        const response = await fetch(url, options);
+
+        const text = await response.text();
+
+        let data;
+
+        try {
+            data = text ? JSON.parse(text) : {};
+        } catch {
+            data = { message: text };
+        }
+
+        if (!response.ok) {
+            throw new Error(
+                data.message ||
+                data.description ||
+                JSON.stringify(data)
+            );
+        }
+
+        return data;
+    }
+
+    async function startCheckout() {
+
+        button.disabled = true;
+
+        try {
+
+            // STEP 1: CREATE A FRESH ORDER
+
+            showMessage("<p>Creating a new order...</p>");
+
+            const order = await apiRequest(
+                `${ORDER_SERVICE}/api/orders`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        customerId: CUSTOMER_ID,
+                        items: [
+                            {
+                                productId: PRODUCT_ID,
+                                quantity: QUANTITY
+                            }
+                        ]
+                    })
+                }
+            );
+
+            const orderId = order.id ?? order.orderId;
+
+            if (!orderId) {
+                throw new Error(
+                    "Order ID missing from Order Service response."
+                );
+            }
+
+            showMessage(
+                `<p>Order created successfully.</p>
+                 <p>Order ID: ${orderId}</p>
+                 <p>Creating Razorpay payment...</p>`
+            );
+
+            // STEP 2: CREATE A FRESH RAZORPAY ORDER
+
+            const payment = await apiRequest(
+                `${PAYMENT_SERVICE}/api/payments/razorpay-order`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        orderId: orderId,
+                        customerId: CUSTOMER_ID,
+                        paymentMethod: PAYMENT_METHOD,
+                        idempotencyKey: crypto.randomUUID()
+                    })
+                }
+            );
+
+            if (!payment.razorpayOrderId ||
+                !payment.razorpayKeyId) {
+
+                throw new Error(
+                    "Razorpay order ID or Key ID missing."
+                );
+            }
+
+            console.log("New Order:", order);
+            console.log("New Razorpay Payment:", payment);
+
+            showMessage(
+                `<p>Razorpay order created successfully.</p>
+                 <p>Razorpay Order ID: ${payment.razorpayOrderId}</p>
+                 <p>Opening checkout...</p>`
+            );
+
+            // STEP 3: OPEN RAZORPAY CHECKOUT
+
+            const options = {
+
+                key: payment.razorpayKeyId,
+
+                amount: payment.amount,
+
+                currency: payment.currency,
+
+                name: "E-Commerce Application",
+
+                description: "Dell Inspiron Purchase",
+
+                order_id: payment.razorpayOrderId,
+
+                handler: async function (response) {
+
+                    showMessage(
+                        "<h3>Payment completed.</h3>" +
+                        "<p>Verifying payment with backend...</p>"
+                    );
+
+                    try {
+
+                        // STEP 4: VERIFY PAYMENT
+
+                        const verification = await apiRequest(
+                            `${PAYMENT_SERVICE}/api/payments/verify`,
+                            {
+                                method: "POST",
+                                headers: {
+                                    "Content-Type": "application/json"
+                                },
+                                body: JSON.stringify({
+                                    razorpayOrderId:
+                                        response.razorpay_order_id,
+
+                                    razorpayPaymentId:
+                                        response.razorpay_payment_id,
+
+                                    razorpaySignature:
+                                        response.razorpay_signature
+                                })
+                            }
+                        );
+
+                        console.log(
+                            "Payment Verification:",
+                            verification
+                        );
+
+                        showMessage(
+                            `<h3 class="success">
+                                Payment verified successfully!
+                            </h3>
+                            <p>Order ID: ${orderId}</p>
+                            <p>Payment ID: ${verification.id ??
+                                verification.paymentId ?? "Verified"}
+                            </p>
+                            <p>Payment Status: ${
+                                verification.status ?? "SUCCESS"
+                            }</p>
+                            <p>Checking final order status...</p>`
+                        );
+
+                        // STEP 5: CHECK ASYNCHRONOUS ORDER CONFIRMATION
+
+                        await checkOrderStatus(orderId);
+
+                    } catch (error) {
+                        showError(error);
+                    }
+                },
+
+                modal: {
+                    ondismiss: function () {
+                        showMessage(
+                            `<h3>Checkout closed</h3>
+                             <p>Order ID: ${orderId}</p>
+                             <p>Payment was not confirmed by this checkout.</p>`,
+                            "error"
+                        );
+                    }
+                },
+
+                theme: {
+                    color: "#3399cc"
+                }
+            };
+
+            const checkout = new Razorpay(options);
+
+            checkout.on("payment.failed", function (response) {
+
+                showMessage(
+                    `<h3>Payment failed</h3>
+                     <p>${response.error.description}</p>
+                     <p>Order ID: ${orderId}</p>`,
+                    "error"
+                );
+            });
+
+            checkout.open();
+
+        } catch (error) {
+
+            showError(error);
+
+        } finally {
+
+            button.disabled = false;
+        }
+    }
+
+    async function checkOrderStatus(orderId) {
+
+        let attempts = 0;
+        const maxAttempts = 10;
+
+        while (attempts < maxAttempts) {
+
+            try {
+
+                const status = await apiRequest(
+                    `${ORDER_SERVICE}/api/orders/${orderId}/status`,
+                    {
+                        method: "GET"
+                    }
+                );
+
+                console.log("Order Status:", status);
+
+                const currentStatus =
+                    status.status ?? status.orderStatus;
+
+                if (currentStatus === "CONFIRMED") {
+
+                    showMessage(
+                        `<h3 class="success">
+                            Order confirmed successfully!
+                         </h3>
+                         <p>Order ID: ${orderId}</p>
+                         <p>Payment: SUCCESS</p>
+                         <p>Order Status: CONFIRMED</p>`,
+                        "success"
+                    );
+
+                    return;
+                }
+
+                if (currentStatus === "FAILED" ||
+                    currentStatus === "CANCELLED") {
+
+                    showMessage(
+                        `<h3 class="error">Order ${currentStatus}</h3>
+                         <p>Order ID: ${orderId}</p>`,
+                        "error"
+                    );
+
+                    return;
+                }
+
+            } catch (error) {
+                console.error("Status check failed:", error);
+            }
+
+            attempts++;
+
+            await new Promise(resolve =>
+                setTimeout(resolve, 2000)
+            );
+        }
+
+        showMessage(
+            `<h3 class="success">Payment verified successfully!</h3>
+             <p>Order ID: ${orderId}</p>
+             <p>Order confirmation is still processing.</p>
+             <p>Check Order Service status shortly.</p>`,
+            "success"
+        );
+    }
+
+</script>
+
+</body>
+</html>
