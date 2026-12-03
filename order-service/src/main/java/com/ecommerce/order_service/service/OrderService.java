@@ -108,7 +108,7 @@ public class OrderService {
             }
 
             // 5. All stock reservations successful
-            savedOrder.setStatus(OrderStatus.INVENTORY_RESERVED);
+            savedOrder.changeStatus(OrderStatus.INVENTORY_RESERVED);
 
             Order updatedOrder = orderRepository.save(savedOrder);
 
@@ -143,7 +143,7 @@ public class OrderService {
             }
 
             // 7. Mark order as failed
-            savedOrder.setStatus(OrderStatus.FAILED);
+            savedOrder.changeStatus(OrderStatus.FAILED);
             orderRepository.save(savedOrder);
 
             throw new BusinessException(
@@ -247,7 +247,7 @@ public class OrderService {
 
 
         // Update order status
-        order.setStatus(OrderStatus.CANCELLED);
+        order.changeStatus(OrderStatus.CANCELLED);
 
         Order cancelledOrder = orderRepository.save(order);
 
@@ -339,7 +339,7 @@ public class OrderService {
         }
 
         // 5. Update order status
-        order.setStatus(OrderStatus.CONFIRMED);
+        order.changeStatus(OrderStatus.CONFIRMED);
 
         Order confirmedOrder = orderRepository.save(order);
 

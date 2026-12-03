@@ -1,6 +1,7 @@
 
 package com.ecommerce.order_service.entity;
 
+import com.ecommerce.order_service.exception.BusinessException;
 import jakarta.persistence.*;
 
 import lombok.*;
@@ -77,5 +78,16 @@ public class Order {
     public void removeItem(OrderItem item) {
         items.remove(item);
         item.setOrder(null);
+    }
+
+    public void changeStatus(OrderStatus newStatus) {
+        if (!this.status.canTransitionTo(newStatus)) {
+            throw new BusinessException(
+                    "Invalid order status transition: "
+                            + this.status + " -> " + newStatus
+            );
+        }
+
+        this.status = newStatus;
     }
 }
