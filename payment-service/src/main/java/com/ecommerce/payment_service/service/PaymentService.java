@@ -525,36 +525,37 @@ public class PaymentService {
 
         payment = paymentRepository.saveAndFlush(payment);
 
+
         // 7. Simulate successful payment processing
         payment.setGatewayTransactionId(
                 "MOCK-" + UUID.randomUUID()
         );
 
-        // 8. Confirm order after successful simulated payment
-        try {
-
-            orderFeignClient.confirmOrder(order.id());
-
-        } catch (FeignException ex) {
-
-            log.error(
-                    "Order confirmation failed for order {}",
-                    order.id(),
-                    ex
-            );
-
-            throw new BusinessException(
-                    "Payment processing succeeded, but order confirmation failed. "
-                            + "Order ID: " + order.id()
-            );
-        }
-
-        // 9. Mark payment as successful
+        // 8. Mark payment as successful
         payment.setStatus(PaymentStatus.SUCCESS);
 
         Payment savedPayment = paymentRepository.save(payment);
 
+        // 9. Create Outbox event in the same database transaction
+        OrderConfirmationOutbox outboxEvent =
+                OrderConfirmationOutbox.builder()
+                        .paymentId(savedPayment.getId())
+                        .orderId(savedPayment.getOrderId())
+                        .eventType("ORDER_CONFIRMATION")
+                        .status(OutboxStatus.PENDING)
+                        .retryCount(0)
+                        .build();
+
+        outboxRepository.save(outboxEvent);
+
+        log.info(
+                "Mock payment successful. Order confirmation event created for order {}",
+                savedPayment.getOrderId()
+        );
+
+        // 10. Return successful payment response
         return PaymentResponse.fromEntity(savedPayment);
+
     }
 
     // =========================================================
