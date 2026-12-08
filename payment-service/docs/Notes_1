@@ -1,0 +1,319 @@
+# Payment Service – Implementation Documentation
+
+**Project:** E-commerce Microservices
+**Module:** Payment Service
+**Technology Stack:** Java 21, Spring Boot, PostgreSQL, Apache Kafka, Spring Data JPA, Flyway, Maven
+
+---
+
+## 1. Overview
+
+The Payment Service is responsible for handling payment operations and integrating payment failures with the Notification Service.
+
+We implemented a separate transactional outbox mechanism to reliably publish payment failure notifications to Kafka.
+
+The primary objective is to ensure that when a payment fails, a notification event is stored in the Payment Service database and subsequently published to the Notification Service through Kafka.
+
+The implementation uses:
+- Transactional Outbox Pattern
+- Apache Kafka
+- Scheduled background processing
+- PostgreSQL row-level locking
+- Retry mechanism
+- Stale event recovery
+
+## 2. Payment Service Configuration
+
+**Application configuration**
+
+File: `payment-service/src/main/resources/application.yml`
+
+Current configuration:
+
+| Configuration | Value |
+|---|---|
+| Application name | payment-service |
+| Server port | 8085 |
+| Database | payment_db |
+| Database | PostgreSQL |
+| Kafka bootstrap server | localhost:9092 |
+| Kafka topic | notification-events |
+| Eureka server | localhost:8761 |
+
+Kafka producer serializers:
+
+- Key serializer: StringSerializer
+- Value serializer: JsonSerializer
+
+## 3. Database Design – Payment Notification Outbox
+
+We created a separate database table to store payment failure notification events.
+
+**Migration file:**
+
+`payment-service/src/main/resources/db/migration/V6__create_payment_notification_outbox.sql`
+
+Table: `payment_notification_outbox`
+
+| Column | Data type | Description |
+|---|---|---|
+| id | BIGSERIAL | Primary key |
+| payment_id | BIGINT | Payment reference |
+| order_id | BIGINT | Order reference |
+| customer_id | BIGINT | Customer reference |
+| customer_email | VARCHAR(255) | Customer email, nullable |
+| amount | NUMERIC(12,2) | Payment amount |
+| failure_reason | TEXT | Reason for payment failure |
+| event_type | VARCHAR(50) | Event type |
+| status | VARCHAR(30) | Processing status |
+| retry_count | INTEGER | Number of retry attempts |
+| created_at | TIMESTAMP | Record creation time |
+| updated_at | TIMESTAMP | Last update time |
+
+Indexes created:
+- `idx_payment_notification_outbox_status`
+- `idx_payment_notification_outbox_created_at`
+
+## 4. Entity Implementation
+
+File:
+
+`entity/PaymentNotificationOutbox.java`
+
+Implemented using:
+- JPA Entity
+- Lombok annotations
+- `@PrePersist`
+- `@PreUpdate`
+- Builder pattern
+
+The entity automatically manages `createdAt` and `updatedAt` timestamps.
+
+The customer email field is nullable because the Payment Service does not yet have a complete customer-email integration.
+
+## 5. Repository Implementation
+
+File:
+
+`repository/PaymentNotificationOutboxRepository.java`
+
+Implemented using Spring Data JPA.
+
+Important operations:
+
+**Fetch pending events**
+
+`findTop50ByStatusOrderByCreatedAtAsc()`
+
+Retrieves up to 50 pending events in chronological order.
+
+**Claim pending events**
+
+`findAndLockPendingEvents()`
+
+Uses PostgreSQL:
+
+`FOR UPDATE SKIP LOCKED`
+
+This prevents multiple worker instances from claiming the same locked records simultaneously.
+
+**Recover stale events**
+
+`recoverStaleProcessingEvents()`
+
+Returns records stuck in PROCESSING to PENDING when their `updated_at` timestamp is older than the supplied cutoff.
+
+## 6. Payment Failure Event Creation
+
+File:
+
+`service/PaymentService.java`
+
+We integrated notification outbox creation into the existing Razorpay webhook handling.
+
+When a `payment.failed` webhook is received and the payment is in the PROCESSING state:
+
+1. The payment failure reason is extracted.
+2. The payment record is updated.
+3. A `PaymentNotificationOutbox` record is created.
+4. The event is stored with PENDING status.
+5. The notification record is persisted in the same database transaction.
+
+Event type:
+
+`PAYMENT_FAILED`
+
+The existing payment-to-order confirmation outbox flow remains separate and unchanged.
+
+## 7. Kafka Event DTO
+
+File:
+
+`dto/PaymentFailedEvent.java`
+
+We created a dedicated DTO instead of directly publishing the JPA entity.
+
+Fields:
+
+| Field | Purpose |
+|---|---|
+| eventId | Unique notification event identifier |
+| eventType | PAYMENT_FAILED |
+| customerId | Customer identifier |
+| customerEmail | Customer email |
+| orderId | Order identifier |
+| amount | Payment amount |
+| message | Payment failure reason |
+| createdAt | Event creation timestamp |
+
+This schema matches the Notification Service event structure established earlier.
+
+## 8. Kafka Producer
+
+File:
+
+`service/PaymentNotificationProducer.java`
+
+Responsibilities:
+
+- Publish payment failure events to Kafka.
+- Use the `notification-events` topic.
+- Use `orderId` as the Kafka message key.
+- Return a `CompletableFuture` containing Kafka's send result.
+
+The worker waits for Kafka's acknowledgement before marking the outbox record as COMPLETED.
+
+## 9. Transactional Claim Service
+
+File:
+
+`service/PaymentNotificationClaimService.java`
+
+This service manages the lifecycle of notification outbox records.
+
+Implemented methods:
+
+**claimPendingEvents()**
+
+- Retrieves pending records.
+- Uses PostgreSQL row-level locking.
+- Changes their status to PROCESSING.
+- Saves the changes within a transaction.
+
+**markAsCompleted()**
+
+Changes the event status to COMPLETED after successful Kafka publishing.
+
+**markAsFailed()**
+
+- Increments retry count.
+- Returns the event to PENDING if retries remain.
+- Changes the status to FAILED after five failed attempts.
+
+**recoverStaleEvents()**
+
+- Calculates a five-minute cutoff.
+- Recovers stale PROCESSING records.
+- Makes them available for processing again.
+
+## 10. Scheduled Notification Worker
+
+File:
+
+`service/PaymentNotificationWorker.java`
+
+The worker executes every five seconds using:
+
+`@Scheduled(fixedDelay = 5000)`
+
+Processing sequence:
+
+1. Recover stale PROCESSING events.
+2. Claim pending events.
+3. Validate customer email.
+4. Convert outbox records into PaymentFailedEvent DTOs.
+5. Publish events to Kafka.
+6. Wait up to ten seconds for Kafka acknowledgement.
+7. Mark successfully published events as COMPLETED.
+8. Retry failed events.
+9. Mark events as FAILED after five unsuccessful attempts.
+
+## 11. Event Processing Lifecycle
+
+The notification event follows this lifecycle:
+
+**PENDING → PROCESSING → COMPLETED**
+
+When publishing fails:
+
+**PROCESSING → PENDING**
+
+After five unsuccessful attempts:
+
+**PROCESSING → FAILED**
+
+Stale PROCESSING events are recovered to PENDING when they are older than five minutes.
+
+## 12. Files Created or Modified
+
+| File | Implementation |
+|---|---|
+| `entity/PaymentNotificationOutbox.java` | Outbox entity |
+| `repository/PaymentNotificationOutboxRepository.java` | Database queries and locking |
+| `service/PaymentNotificationProducer.java` | Kafka producer |
+| `service/PaymentNotificationWorker.java` | Scheduled background worker |
+| `service/PaymentNotificationClaimService.java` | Claiming, retry and recovery |
+| `dto/PaymentFailedEvent.java` | Kafka event DTO |
+| `db/migration/V6__create_payment_notification_outbox.sql` | Database migration |
+| `service/PaymentService.java` | Payment failure webhook integration |
+| `application.yml` | Kafka producer configuration |
+| `PaymentServiceApplication.java` | Scheduling enabled |
+
+## 13. Build and Compilation Verification
+
+The following Maven command was executed successfully after the implementation changes:
+
+```powershell
+.\mvnw.cmd -f .\payment-service\pom.xml clean compile
+```
+
+**Result:** BUILD SUCCESS.
+
+This confirms successful compilation of the implemented code. End-to-end runtime integration testing is still pending.
+
+## 14. Remaining Work
+
+The following tasks should be completed before considering the Payment Service notification integration production-ready:
+
+1. Start PostgreSQL and Kafka using Docker Compose.
+2. Start the Payment Service and verify application startup.
+3. Verify Flyway migration V6.
+4. Test the PAYMENT_FAILED webhook.
+5. Verify outbox record creation in PostgreSQL.
+6. Verify Kafka event publishing.
+7. Verify Notification Service consumption.
+8. Verify payment failure email delivery.
+9. Test retry handling and stale event recovery.
+10. Test duplicate webhook and duplicate notification scenarios.
+11. Improve missing-email handling so it does not consume normal publishing retries.
+12. Consider database claiming and recovery behaviour under concurrent workers and service restarts.
+
+Additional reliability consideration: Kafka acknowledgement followed by a database failure can result in duplicate event delivery. The stable event ID should be used for downstream idempotency.
+
+---
+
+## 15. Final Summary
+
+The Payment Service now has the foundational implementation for reliable payment failure notifications using the Transactional Outbox Pattern.
+
+The major components implemented are:
+
+- Payment failure outbox persistence.
+- Dedicated Kafka event DTO.
+- Kafka producer.
+- PostgreSQL-based event claiming.
+- Scheduled notification worker.
+- Retry handling with a five-attempt limit.
+- Stale PROCESSING event recovery.
+
+**Current milestone:** Implementation and compilation completed; runtime integration testing remains.
