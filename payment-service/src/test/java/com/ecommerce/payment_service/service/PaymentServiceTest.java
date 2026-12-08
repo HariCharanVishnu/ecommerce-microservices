@@ -12,6 +12,7 @@ import com.ecommerce.payment_service.enums.PaymentMethod;
 import com.ecommerce.payment_service.enums.PaymentStatus;
 import com.ecommerce.payment_service.exception.BusinessException;
 import com.ecommerce.payment_service.repository.OrderConfirmationOutboxRepository;
+import com.ecommerce.payment_service.repository.PaymentNotificationOutboxRepository;
 import com.ecommerce.payment_service.repository.PaymentRepository;
 import com.ecommerce.payment_service.repository.RazorpayWebhookEventRepository;
 
@@ -60,12 +61,23 @@ class PaymentServiceTest {
     @InjectMocks
     private PaymentService paymentService;
 
+    @Mock
+    private PaymentNotificationOutboxRepository paymentNotificationOutboxRepository;
+
+
+
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(
                 paymentService,
                 "razorpayWebhookSecret",
                 WEBHOOK_SECRET
+        );
+
+        ReflectionTestUtils.setField(
+                paymentService,
+                "paymentNotificationOutboxRepository",
+                paymentNotificationOutboxRepository
         );
     }
 
@@ -391,6 +403,17 @@ class PaymentServiceTest {
         verify(paymentRepository).save(payment);
 
         verifyNoInteractions(outboxRepository);
+
+        verify(paymentNotificationOutboxRepository).save(
+                argThat(notification ->
+                        notification.getPaymentId().equals(1L)
+                                && notification.getOrderId().equals(101L)
+                                && notification.getCustomerId().equals(1L)
+                                && notification.getEventType().equals("PAYMENT_FAILED")
+                                && notification.getStatus().equals("PENDING")
+                                && notification.getFailureReason().equals("Payment declined")
+                )
+        );
 
         assertNotNull(event.getProcessedAt());
 
