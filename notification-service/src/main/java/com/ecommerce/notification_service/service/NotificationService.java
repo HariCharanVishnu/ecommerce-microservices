@@ -1,3 +1,4 @@
+
 package com.ecommerce.notification_service.service;
 
 import com.ecommerce.notification_service.dto.NotificationEvent;
@@ -26,9 +27,13 @@ public class NotificationService {
 
             if (notification.getCustomerEmail() == null
                     || notification.getCustomerEmail().isBlank()) {
-                System.out.println("Customer email is missing. Skipping notification.");
+                System.out.println(
+                        "Customer email is missing. Skipping notification."
+                );
                 return;
             }
+
+
 
             String subject = "E-Commerce Notification: "
                     + notification.getEventType();
